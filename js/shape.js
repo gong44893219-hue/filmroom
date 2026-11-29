@@ -114,16 +114,13 @@
   }
 
   /* ---------------- face metrics ---------------- */
-  var OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365,
-    379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127,
-    162, 21, 54, 103, 67, 109];
-  var JAW_L = [132, 58, 172, 136, 150, 149, 176, 148];
-  var JAW_R = [361, 288, 397, 365, 379, 378, 400, 377];
-  var CHEEK_L = [116, 117, 118, 101, 50, 36, 205, 206];
-  var CHEEK_R = [345, 346, 347, 330, 280, 266, 425, 426];
   var EYE_L = [33, 133, 159, 145];
   var EYE_R = [263, 362, 386, 374];
   var NOSE = [48, 98, 327, 278];
+  /* contour chains, ordered along the face outline */
+  var JAW_CHAIN = [132, 58, 172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 397, 288, 361];
+  var CHEEK_L = [116, 118, 101, 50, 36];
+  var CHEEK_R = [345, 347, 330, 280, 266];
 
   function metrics(pts, H) {
     function P(i) { var p = pts[i] || pts[0]; return { x: p[0] / H, y: p[1] / H }; }
@@ -139,7 +136,6 @@
     var faceH = Math.max(0.05, dist(brow, chin));
     var vx = (chin.x - brow.x) / faceH, vy = (chin.y - brow.y) / faceH;
     var hx = vy, hy = -vx;                        /* face horizontal axis */
-    var eyeC = mid(mean(EYE_L), mean(EYE_R));
     var earL = P(234), earR = P(454);
     var faceW = Math.max(0.05, dist(earL, earR));
     var faceC = { x: (earL.x + earR.x) / 2, y: brow.y + faceH * 0.46 };
@@ -153,29 +149,38 @@
     return {
       chin: chin, brow: brow, faceH: faceH, faceW: faceW,
       hAxis: { x: hx, y: hy }, vAxis: { x: vx, y: vy },
-      eyeC: eyeC, faceC: faceC,
+      faceC: faceC,
       eyes: [
         { c: mean(EYE_L), r: Math.max(0.006, dist(P(33), P(133)) * 0.5) },
         { c: mean(EYE_R), r: Math.max(0.006, dist(P(263), P(362)) * 0.5) }
       ],
       noseC: noseC, noseHalfW: noseHalfW, nosePts: NOSE.map(P),
       mouthC: mouthC, mouthHalfW: mouthHalfW, mouthL: mouthL, mouthR: mouthR,
-      jawL: JAW_L.map(P), jawR: JAW_R.map(P),
-      cheekL: CHEEK_L.map(P), cheekR: CHEEK_R.map(P),
+      jaw: JAW_CHAIN.map(P),
+      cheekL: CHEEK_L.map(P),
+      cheekR: CHEEK_R.map(P),
       P: P
     };
   }
 
   /* ---------------- warp field ---------------- */
-  /* field: { gw, gh, aw (aspect = W/H), dx:Float32Array, dy:Float32Array }
-   * displacement is expressed in base-height units (1 = full image height). */
+  /* A field is a grid of displacements in base-height units (1 = image height).
+   * Three primitives are blended per grid node:
+   *   push  — local translation, radial falloff around a point
+   *   scale — local magnification around a point (x/y separately)
+   *   curve — translation along the face's horizontal axis, applied inside a
+   *           soft band around a landmark polyline (smooth, no scalloping)   */
   function buildField(pts, W, H, values) {
     var M = metrics(pts, H);
     var aw = W / H;
     var gh = 160;
     var gw = Math.max(8, Math.round(gh * aw));
     var total = gw * gh;
-    if (total > 60000) { var k = Math.sqrt(60000 / total); gh = Math.max(48, Math.round(gh * k)); gw = Math.max(8, Math.round(gh * aw)); }
+    if (total > 60000) {
+      var kk = Math.sqrt(60000 / total);
+      gh = Math.max(48, Math.round(gh * kk));
+      gw = Math.max(8, Math.round(gh * aw));
+    }
 
     var t = {
       eyes: clamp01((values.eyes || 0) / 100),
@@ -187,14 +192,14 @@
     };
 
     var fw = M.faceW, fh = M.faceH;
-    var nodesPush = [], nodesScale = [];
+    var pushes = [], scales = [], curves = [];
     var i, p, sgn, frac, amt;
 
     /* 1. eyes — round magnification around each eye centre */
     if (t.eyes > 0) {
       for (i = 0; i < 2; i++) {
         var e = M.eyes[i];
-        nodesScale.push({
+        scales.push({
           x: e.c.x, y: e.c.y,
           rx: e.r * 2.35, ry: e.r * 2.05,
           kx: 0.28 * t.eyes, ky: 0.20 * t.eyes
@@ -202,41 +207,21 @@
       }
     }
 
-    /* 2. jaw — push the jaw contour outward (= content moves inward) */
+    /* 2. jaw line — slim band along the lower face contour */
     if (t.jaw > 0) {
-      var jawR = { rx: fw * 0.115, ry: fh * 0.085 };
-      for (i = 0; i < JAW_L.length; i++) {
-        p = M.jawL[i];
-        var sideL = (p.x - M.faceC.x) * M.hAxis.x + (p.y - M.faceC.y) * M.hAxis.y;
-        sgn = sideL < 0 ? -1 : 1;
-        frac = Math.min(1, Math.abs(sideL) / (fw * 0.5));
-        amt = 0.075 * fw * t.jaw * (0.35 + 0.65 * frac);
-        nodesPush.push({ x: p.x, y: p.y, rx: jawR.rx, ry: jawR.ry, dx: sgn * M.hAxis.x * amt, dy: sgn * M.hAxis.y * amt });
-      }
-      for (i = 0; i < JAW_R.length; i++) {
-        p = M.jawR[i];
-        var sideR = (p.x - M.faceC.x) * M.hAxis.x + (p.y - M.faceC.y) * M.hAxis.y;
-        sgn = sideR < 0 ? -1 : 1;
-        frac = Math.min(1, Math.abs(sideR) / (fw * 0.5));
-        amt = 0.075 * fw * t.jaw * (0.35 + 0.65 * frac);
-        nodesPush.push({ x: p.x, y: p.y, rx: jawR.rx, ry: jawR.ry, dx: sgn * M.hAxis.x * amt, dy: sgn * M.hAxis.y * amt });
-      }
+      curves.push({
+        pts: M.jaw,
+        r: fw * 0.205,
+        amount: 0.085 * fw * t.jaw,
+        taper: true,
+        sign: 0
+      });
     }
 
     /* 3. cheekbone / cheek fat */
     if (t.cheek > 0) {
-      var chR = { rx: fw * 0.135, ry: fh * 0.095 };
-      var lists = [M.cheekL, M.cheekR];
-      for (var li = 0; li < 2; li++) {
-        for (i = 0; i < lists[li].length; i++) {
-          p = lists[li][i];
-          var side = (p.x - M.faceC.x) * M.hAxis.x + (p.y - M.faceC.y) * M.hAxis.y;
-          sgn = side < 0 ? -1 : 1;
-          frac = Math.min(1, Math.abs(side) / (fw * 0.5));
-          amt = 0.078 * fw * t.cheek * (0.30 + 0.70 * frac);
-          nodesPush.push({ x: p.x, y: p.y, rx: chR.rx, ry: chR.ry, dx: sgn * M.hAxis.x * amt, dy: sgn * M.hAxis.y * amt });
-        }
-      }
+      curves.push({ pts: M.cheekL, r: fw * 0.20, amount: 0.066 * fw * t.cheek, taper: false, sign: -1 });
+      curves.push({ pts: M.cheekR, r: fw * 0.20, amount: 0.066 * fw * t.cheek, taper: false, sign: 1 });
     }
 
     /* 4. nose — gather the nose wings toward the nose centre */
@@ -247,9 +232,9 @@
         var nx = M.noseC.x - p.x, ny = M.noseC.y - p.y;
         var nl = Math.sqrt(nx * nx + ny * ny) || 1;
         amt = 0.46 * M.noseHalfW * t.nose;
-        nodesPush.push({ x: p.x, y: p.y, rx: nR.rx, ry: nR.ry, dx: nx / nl * amt, dy: ny / nl * amt * 0.5 });
+        pushes.push({ x: p.x, y: p.y, rx: nR.rx, ry: nR.ry, dx: nx / nl * amt, dy: ny / nl * amt * 0.5 });
       }
-      nodesScale.push({
+      scales.push({
         x: M.noseC.x, y: M.noseC.y,
         rx: M.noseHalfW * 1.85, ry: M.noseHalfW * 1.55,
         kx: 0.14 * t.nose, ky: 0.03 * t.nose
@@ -258,7 +243,7 @@
 
     /* 5. face width — gentle whole-face horizontal narrowing */
     if (t.width > 0) {
-      nodesScale.push({
+      scales.push({
         x: M.faceC.x, y: M.faceC.y,
         rx: fw * 0.62, ry: fh * 0.40,
         kx: -0.105 * t.width, ky: 0.005 * t.width
@@ -275,48 +260,61 @@
         sgn = sideM < 0 ? -1 : 1;
         var wide = 0.32 * M.mouthHalfW * t.mouth;
         var lift = 0.18 * M.mouthHalfW * t.mouth;
-        nodesPush.push({
+        pushes.push({
           x: p.x, y: p.y, rx: mR.rx, ry: mR.ry,
           dx: sgn * M.hAxis.x * wide, dy: sgn * M.hAxis.y * wide + M.vAxis.y * lift
         });
       }
     }
 
+    /* pre-split curves into segments */
+    for (i = 0; i < curves.length; i++) {
+      var c = curves[i], segs = [];
+      for (var j = 1; j < c.pts.length; j++) {
+        segs.push([c.pts[j - 1].x, c.pts[j - 1].y, c.pts[j].x - c.pts[j - 1].x, c.pts[j].y - c.pts[j - 1].y]);
+      }
+      c.segs = segs;
+      c.d2 = c.r * c.r;
+      c.amount2 = c.amount;
+    }
+
     var dxf = new Float32Array(gw * gh);
     var dyf = new Float32Array(gw * gh);
     var any = false;
     var bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
-    for (var nn = 0; nn < nodesPush.length; nn++) {
-      var oo = nodesPush[nn];
-      if (oo.x - oo.rx < bx0) bx0 = oo.x - oo.rx;
-      if (oo.y - oo.ry < by0) by0 = oo.y - oo.ry;
-      if (oo.x + oo.rx > bx1) bx1 = oo.x + oo.rx;
-      if (oo.y + oo.ry > by1) by1 = oo.y + oo.ry;
+
+    function grow(x, y, rx, ry) {
+      if (x - rx < bx0) bx0 = x - rx;
+      if (y - ry < by0) by0 = y - ry;
+      if (x + rx > bx1) bx1 = x + rx;
+      if (y + ry > by1) by1 = y + ry;
     }
-    for (nn = 0; nn < nodesScale.length; nn++) {
-      var ss = nodesScale[nn];
-      if (ss.x - ss.rx < bx0) bx0 = ss.x - ss.rx;
-      if (ss.y - ss.ry < by0) by0 = ss.y - ss.ry;
-      if (ss.x + ss.rx > bx1) bx1 = ss.x + ss.rx;
-      if (ss.y + ss.ry > by1) by1 = ss.y + ss.ry;
+    for (i = 0; i < pushes.length; i++) grow(pushes[i].x, pushes[i].y, pushes[i].rx, pushes[i].ry);
+    for (i = 0; i < scales.length; i++) grow(scales[i].x, scales[i].y, scales[i].rx, scales[i].ry);
+    for (i = 0; i < curves.length; i++) {
+      for (var q = 0; q < curves[i].pts.length; q++) grow(curves[i].pts[q].x, curves[i].pts[q].y, curves[i].r, curves[i].r);
     }
     if (bx1 < bx0) { bx0 = 0; by0 = 0; bx1 = aw; by1 = 1; }
+
+    var hx = M.hAxis.x, hy = M.hAxis.y;
+    var halfW = fw * 0.5;
 
     for (var gj = 0; gj < gh; gj++) {
       var Y = (gj + 0.5) / gh;
       for (var gi = 0; gi < gw; gi++) {
         var X = (gi + 0.5) / gw * aw;
         var dX = 0, dY = 0, ws = 0;
-        for (var n = 0; n < nodesPush.length; n++) {
-          var o = nodesPush[n];
+
+        for (var n = 0; n < pushes.length; n++) {
+          var o = pushes[n];
           var ux = (X - o.x) / o.rx, uy = (Y - o.y) / o.ry;
           var d = ux * ux + uy * uy;
           if (d >= 1) continue;
           var w = smoothstep(1 - Math.sqrt(d));
           dX += w * o.dx; dY += w * o.dy; ws += w;
         }
-        for (n = 0; n < nodesScale.length; n++) {
-          var sc = nodesScale[n];
+        for (n = 0; n < scales.length; n++) {
+          var sc = scales[n];
           var vx2 = (X - sc.x) / sc.rx, vy2 = (Y - sc.y) / sc.ry;
           var d2 = vx2 * vx2 + vy2 * vy2;
           if (d2 >= 1) continue;
@@ -325,6 +323,37 @@
           dY += w2 * (-(Y - sc.y) * sc.ky);
           ws += w2;
         }
+        for (n = 0; n < curves.length; n++) {
+          var cv = curves[n];
+          if (X < bx0 - cv.r || X > bx1 + cv.r) continue;
+          var best = cv.d2, qx = 0, qy = 0;
+          for (var s = 0; s < cv.segs.length; s++) {
+            var sg = cv.segs[s];
+            var px = X - sg[0], py = Y - sg[1];
+            var len2 = sg[2] * sg[2] + sg[3] * sg[3] || 1;
+            var tt = (px * sg[2] + py * sg[3]) / len2;
+            if (tt < 0) tt = 0; else if (tt > 1) tt = 1;
+            var cx = sg[0] + sg[2] * tt, cy = sg[1] + sg[3] * tt;
+            var ddx = X - cx, ddy = Y - cy;
+            var dd = ddx * ddx + ddy * ddy;
+            if (dd < best) { best = dd; qx = cx; qy = cy; }
+          }
+          if (best >= cv.d2) continue;
+          var wc = smoothstep(1 - Math.sqrt(best) / cv.r);
+          var sideC = (qx - M.faceC.x) * hx + (qy - M.faceC.y) * hy;
+          var sg2 = cv.sign;
+          if (!sg2) sg2 = sideC < 0 ? -1 : 1;
+          var taper = 1;
+          if (cv.taper) {
+            frac = Math.min(1, Math.abs(sideC) / halfW);
+            taper = 0.22 + 0.78 * frac;
+          }
+          var a = cv.amount2 * taper;
+          dX += wc * sg2 * hx * a;
+          dY += wc * sg2 * hy * a;
+          ws += wc;
+        }
+
         if (ws > 0) {
           var norm = ws > 1 ? 1 / ws : 1;
           dX *= norm; dY *= norm;
