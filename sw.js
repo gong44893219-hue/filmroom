@@ -1,5 +1,5 @@
 /* FILMROOM service worker — offline-first app shell */
-var CACHE = 'filmroom-v2';
+var CACHE = 'filmroom-v3';
 var ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ var ASSETS = [
   './js/shape.js',
   './js/brush.js',
   './js/editor.js',
+  './js/camera.js',
   './js/app.js',
   './icon-192.png',
   './icon-512.png',

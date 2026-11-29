@@ -615,6 +615,7 @@
       inp.addEventListener('input', function () {
         S.shape[d.key] = +inp.value;
         val.textContent = String(S.shape[d.key]);
+        scheduleShapePresetSave();
         queueShapeRender();
       });
       inp.addEventListener('change', function () {
@@ -1067,6 +1068,76 @@
     scheduleRender(false);
   }
 
+  /* ---------------- camera mode ---------------- */
+  var shapePresetTimer = null;
+
+  function scheduleShapePresetSave() {
+    if (!PE.ShapePreset) return;
+    clearTimeout(shapePresetTimer);
+    shapePresetTimer = setTimeout(function () {
+      if (!PE.Shape.isActive(S.shape)) return;
+      PE.ShapePreset.save(S.shape);
+      if (PE.Camera && PE.Camera.refreshShape) PE.Camera.refreshShape();
+    }, 600);
+  }
+
+  function saveShapePresetNow() {
+    if (!PE.ShapePreset) { toast('프리셋을 저장할 수 없어요'); return; }
+    if (!S.ready) { toast('사진을 열고 성형 수치를 맞춰 주세요'); return; }
+    if (!PE.Shape.isActive(S.shape)) { toast('성형 수치가 모두 0이라 저장할 게 없어요'); return; }
+    PE.ShapePreset.save(S.shape);
+    if (PE.Camera && PE.Camera.refreshShape) PE.Camera.refreshShape();
+    toast('카메라 성형 프리셋으로 저장했어요 · ' + PE.ShapePreset.summary());
+  }
+
+  function hasEdits() {
+    return S.ready && (S.strokes.length > 0 || S.hIndex > 0);
+  }
+
+  function openCameraMode() {
+    if (!PE.Camera) { toast('카메라를 불러오지 못했어요'); return; }
+    if (S.cropMode) exitCrop(false);
+    PE.Camera.open();
+  }
+
+  /* a shot from the camera: open it, then apply the filter the user picked in
+   * the camera and run the saved shaping preset on the detected face */
+  function applyCameraShot(file, opts) {
+    busy(true, '촬영한 사진 준비 중…');
+    return openFile(file).then(function (ok) {
+      if (!ok) return false;
+      var shape = (opts && opts.shape) || null;
+      if (shape && PE.Shape.isActive(shape)) {
+        PE.Shape.SLIDERS.forEach(function (d) {
+          S.shape[d.key] = clamp(Math.round(+shape[d.key] || 0), 0, 100);
+        });
+        syncShapeUI();
+      }
+      if (opts && typeof opts.filterId === 'string') {
+        S.filterId = opts.filterId;
+        S.filterStrength = (typeof opts.strength === 'number') ? opts.strength : 100;
+      }
+      rebuildPreview();
+      syncAll();
+      renderPresetList();
+      render();
+      pushHistory();
+
+      if (!PE.Shape.isActive(S.shape)) {
+        busy(false);
+        toast(PE.getPreset(S.filterId) ? '찍은 그대로 필터 적용 완료' : '찍은 사진을 열었어요');
+        return true;
+      }
+      busy(true, '얼굴 찾아 성형 적용 중…');
+      return ensureFace(true).then(function (found) {
+        busy(false);
+        if (found) toast('찍자마자 필터·성형 적용 완료');
+        else toast('얼굴을 찾지 못해 성형은 건너뛰었어요');
+        return true;
+      }).catch(function () { busy(false); return true; });
+    });
+  }
+
   /* ---------------- tabs & sync ---------------- */
   function setTabVisual(tab) {
     S.tab = tab;
@@ -1228,6 +1299,9 @@
       ensureFace(true);
     });
     $('btn-shape-to-brush').addEventListener('click', function () { onTabClick('brush'); });
+    $('btn-shape-preset').addEventListener('click', saveShapePresetNow);
+    $('btn-camera').addEventListener('click', openCameraMode);
+    $('btn-cam-empty').addEventListener('click', openCameraMode);
     $('btn-reset-adjust').addEventListener('click', function () {
       if (!S.ready) return;
       S.adj = PE.defaultAdj();
@@ -1418,6 +1492,16 @@
     setShapePanel('idle');
     buildBrushUI();
     buildCropUI();
+    if (PE.Camera && PE.Camera.init) {
+      PE.Camera.init({
+        capture: applyCameraShot,
+        album: function () { $('file').click(); },
+        confirmDiscard: function () {
+          if (!hasEdits()) return true;
+          return window.confirm('지금 편집을 버리고 촬영한 사진으로 넘어갈까요?');
+        }
+      });
+    }
     bindEvents();
     registerSW();
     $('brush-tip').textContent = PE.Brush.TOOLS[0].tip;
@@ -1505,6 +1589,11 @@
         return { size: b.size, type: b.type, width: canvas.width, height: canvas.height, blob: b };
       });
     },
+    cameraState: function () { return PE.Camera ? PE.Camera.state() : null; },
+    openCamera: function () { openCameraMode(); return !!(PE.Camera && PE.Camera.isOpen()); },
+    closeCamera: function () { if (PE.Camera) PE.Camera.close(); },
+    shapePreset: function () { return PE.ShapePreset ? PE.ShapePreset.load() : null; },
+    saveShapePreset: function () { if (PE.ShapePreset) return PE.ShapePreset.save(S.shape); return null; },
     info: function () {
       return {
         ready: S.ready,
