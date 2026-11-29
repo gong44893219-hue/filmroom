@@ -143,6 +143,21 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 }
 .compare svg{width:15px;height:15px;}
 .compare.on{background:rgba(255,255,255,.9);color:#121216;border-color:transparent;}
+.zoom-badge{
+  position:absolute;top:50px;right:12px;z-index:9;
+  height:26px;padding:0 10px;border-radius:999px;
+  font-size:11.5px;font-weight:700;letter-spacing:.01em;
+  color:#eae7ee;font-variant-numeric:tabular-nums;
+  background:rgba(20,20,24,.62);
+  border:1px solid rgba(255,255,255,.09);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  transition:background .15s,color .15s,transform .1s;
+}
+.zoom-badge:active{transform:scale(.94);}
+.zoom-badge.on{
+  color:#1b0c11;background:linear-gradient(135deg,#ff83ac,#ffb07c);
+  border-color:transparent;box-shadow:0 4px 14px rgba(255,92,138,.28);
+}
 .floating-name{
   position:absolute;left:50%;bottom:14px;transform:translateX(-50%);
   z-index:7;
