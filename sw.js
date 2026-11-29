@@ -19,7 +19,12 @@ var ASSETS = [
 self.addEventListener('install', function (event) {
   event.waitUntil(
     caches.open(CACHE).then(function (cache) {
-      return cache.addAll(ASSETS);
+      /* cache:'reload' — bypass the HTTP cache so an updated deploy really
+       * replaces the files a previous version had cached */
+      return cache.addAll(ASSETS.map(function (u) {
+        try { return new Request(u, { cache: 'reload' }); }
+        catch (e) { return u; }
+      }));
     }).then(function () { return self.skipWaiting(); })
   );
 });
