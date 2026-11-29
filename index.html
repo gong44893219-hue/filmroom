@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="필름룸">
+<meta name="theme-color" content="#0a0a0c">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="필터 30종, 원터치 자동 보정, 터치 리터칭, 자르기까지. 사진이 가장 예뻐지는 순간.">
+<title>필름룸 — 사진 보정</title>
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<link rel="icon" type="image/png" href="./icon-192.png">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <header class="topbar">
+    <button class="tb-btn" id="btn-open" aria-label="사진 열기">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="12" cy="12" r="3.4"/><path d="M8 5l1.4-2h5.2L16 5"/></svg>
+      <span>사진</span>
+    </button>
+    <div class="brand"><b>FILM</b><i>ROOM</i></div>
+    <button class="tb-btn primary" id="btn-save" disabled>저장</button>
+  </header>
+
+  <main class="stage" id="stage">
+    <canvas id="view" aria-label="사진 편집 화면"></canvas>
+    <canvas id="overlay" aria-hidden="true"></canvas>
+
+    <div class="empty" id="empty">
+      <button class="empty-ring" id="btn-open-empty" aria-label="사진 불러오기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.8" y="5.6" width="18.4" height="13.6" rx="3.4"/><circle cx="12" cy="12.4" r="3.6"/><path d="M8.4 5.6l1.3-2.1h4.6l1.3 2.1"/></svg>
+        <span class="plus">+</span>
+      </button>
+      <h1>사진 한 장, 감성 한 스푼</h1>
+      <p>앨범에서 사진을 불러오면<br>필터 30종 · 자동 보정 · 터치 리터칭이 열려요.</p>
+      <button class="cta" id="btn-open-empty2">사진 불러오기</button>
+      <p class="tip">Safari <b>공유</b> → <b>홈 화면에 추가</b> 하면<br>앱처럼 전체 화면으로 실행돼요.</p>
+    </div>
+
+    <div class="stage-float top-right edit-only hidden" id="hist-tools">
+      <button class="glass-btn" id="btn-undo" aria-label="실행 취소" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H5v-4"/><path d="M5 7a8 8 0 1 1-1.2 8"/></svg>
+      </button>
+      <button class="glass-btn" id="btn-redo" aria-label="다시 실행" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7h4v-4"/><path d="M19 7a8 8 0 1 0 1.2 8"/></svg>
+      </button>
+    </div>
+
+    <button class="compare edit-only hidden" id="btn-compare">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18"/><path d="M8 7H4v10h4"/><path d="M16 7h4v10h-4"/></svg>
+      원본
+    </button>
+
+    <div class="floating-name hidden" id="filter-name"></div>
+
+    <div class="crop-layer hidden" id="crop-layer">
+      <div class="crop-frame" id="crop-frame">
+        <span class="crop-grid" aria-hidden="true"></span>
+        <i class="hd tl" data-h="nw"></i>
+        <i class="hd tr" data-h="ne"></i>
+        <i class="hd bl" data-h="sw"></i>
+        <i class="hd br" data-h="se"></i>
+        <span class="crop-size" id="crop-size"></span>
+      </div>
+    </div>
+
+    <div class="busy hidden" id="busy"><span class="spin"></span><span id="busy-text">처리 중…</span></div>
+    <div class="toast" id="toast"></div>
+  </main>
+
+  <section class="panel-wrap hidden" id="panel-wrap">
+
+    <div class="panel" data-tab="filter">
+      <div class="cats" id="cats"></div>
+      <div class="presets" id="presets"></div>
+      <div class="slider-row">
+        <span class="sl-label">강도</span>
+        <input type="range" id="filter-strength" min="0" max="100" value="100" step="1" aria-label="필터 강도">
+        <span class="sl-val" id="filter-strength-val">100</span>
+      </div>
+      <p class="panel-tip">사진은 기기 안에서만 처리되고, 어디로도 전송되지 않아요.</p>
+    </div>
+
+    <div class="panel" data-tab="adjust">
+      <div class="auto-row">
+        <button class="auto-btn" id="btn-auto">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg>
+          원터치 자동 보정
+        </button>
+        <button class="mini-btn" id="btn-reset-adjust">초기화</button>
+      </div>
+      <div class="sliders" id="adjust-sliders"></div>
+    </div>
+
+    <div class="panel" data-tab="brush">
+      <div class="tools" id="brush-tools"></div>
+      <div class="slider-row">
+        <span class="sl-label">크기</span>
+        <input type="range" id="brush-size" min="6" max="70" value="24" step="1" aria-label="브러시 크기">
+        <span class="sl-val" id="brush-size-val">24</span>
+      </div>
+      <div class="slider-row">
+        <span class="sl-label">강도</span>
+        <input type="range" id="brush-strength" min="5" max="100" value="55" step="1" aria-label="브러시 강도">
+        <span class="sl-val" id="brush-strength-val">55</span>
+      </div>
+      <p class="panel-tip" id="brush-tip">손가락으로 문질러 보세요. 두 손가락으로는 확대할 수 있어요.</p>
+    </div>
+
+    <div class="panel" data-tab="crop">
+      <div class="cats" id="ratios"></div>
+      <div class="crop-actions">
+        <button class="mini-btn wide" id="btn-rotate">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9a8 8 0 0 1 14-3"/><path d="M18 3v4h-4"/><path d="M20 15a8 8 0 0 1-14 3"/><path d="M6 21v-4h4"/></svg>
+          회전
+        </button>
+        <button class="mini-btn wide" id="btn-flip">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18"/><path d="M9 6L3 12l6 6z"/><path d="M15 6l6 6-6 6z"/></svg>
+          좌우반전
+        </button>
+      </div>
+      <div class="crop-apply-row">
+        <button class="mini-btn" id="btn-crop-cancel">취소</button>
+        <button class="apply-btn" id="btn-crop-apply">자르기 적용</button>
+      </div>
+      <p class="panel-tip">모서리 핸들을 끌어 영역을 조정하고, 회전한 뒤 자르면 돼요.</p>
+    </div>
+
+  </section>
+
+  <nav class="tabs hidden" id="tabs">
+    <button class="tab active" data-tab="filter">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="5.4"/><circle cx="15" cy="9" r="5.4"/><circle cx="12" cy="15" r="5.4"/></svg>
+      <span>필터</span>
+    </button>
+    <button class="tab" data-tab="adjust">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h2"/><path d="M10 17h10"/><circle cx="8" cy="17" r="2"/></svg>
+      <span>보정</span>
+    </button>
+    <button class="tab" data-tab="brush">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 3.5l6 6-8.2 8.2a4 4 0 0 1-2.6 1.2l-4.2.4.4-4.2a4 4 0 0 1 1.2-2.6z"/><path d="M12.5 5.5l6 6"/></svg>
+      <span>터치</span>
+    </button>
+    <button class="tab" data-tab="crop">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v14h14"/><path d="M3 7h14v14"/></svg>
+      <span>자르기</span>
+    </button>
+  </nav>
+
+  <input id="file" type="file" accept="image/*" hidden>
+
+  <div class="sheet-backdrop hidden" id="sheet-backdrop"></div>
+  <div class="sheet hidden" id="sheet" role="dialog" aria-modal="true" aria-label="사진 저장">
+    <div class="sheet-grab"></div>
+    <div class="sheet-head">
+      <b>사진 저장</b>
+      <button id="sheet-close" aria-label="닫기">닫기</button>
+    </div>
+    <div class="sheet-imgwrap"><img id="save-preview" alt="저장할 사진 미리보기"></div>
+    <p class="sheet-meta" id="save-meta">—</p>
+    <p class="sheet-note">EXIF · 촬영 위치 등 메타데이터는 저장 과정에서 모두 제거돼요.</p>
+    <button class="sheet-primary" id="btn-share">사진첩에 저장</button>
+    <button class="sheet-second" id="btn-download">파일로 다운로드</button>
+  </div>
+
+</div>
+
+<script src="./js/filters.js"></script>
+<script src="./js/pixel.js"></script>
+<script src="./js/brush.js"></script>
+<script src="./js/editor.js"></script>
+<script src="./js/app.js"></script>
+</body>
+</html>
