@@ -98,6 +98,24 @@
       <div class="sliders" id="adjust-sliders"></div>
     </div>
 
+    <div class="panel" data-tab="shape">
+      <div class="shape-status" id="shape-status">
+        <span class="spin"></span><span id="shape-status-text">얼굴을 준비하는 중…</span>
+      </div>
+      <div class="shape-sliders hidden" id="shape-sliders"></div>
+      <div class="shape-note hidden" id="shape-error">
+        <p id="shape-error-text"></p>
+        <div class="crop-actions">
+          <button class="mini-btn wide" id="btn-shape-retry">다시 시도</button>
+          <button class="mini-btn wide" id="btn-shape-to-brush">터치 보정으로</button>
+        </div>
+      </div>
+      <div class="shape-foot hidden" id="shape-foot">
+        <button class="mini-btn wide" id="btn-shape-reset">성형 초기화</button>
+      </div>
+      <p class="panel-tip" id="shape-tip">얼굴에 맞춰 부드럽게 적용돼요. 왼쪽 아래 <b>원본</b>을 누르고 있으면 비교됩니다.</p>
+    </div>
+
     <div class="panel" data-tab="brush">
       <div class="tools" id="brush-tools"></div>
       <div class="slider-row">
@@ -143,6 +161,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h2"/><path d="M10 17h10"/><circle cx="8" cy="17" r="2"/></svg>
       <span>보정</span>
     </button>
+    <button class="tab" data-tab="shape">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4c3.5 0 6.1 2.5 6.1 6.1 0 4-2.6 7.2-6.1 7.2S5.9 13.5 5.9 9.5c0-3.6 2.6-6.1 6.1-6.1z"/><path d="M9.6 9.9h.01M14.4 9.9h.01"/><path d="M10 13.2c1.1.9 2.9.9 4 0"/></svg>
+      <span>성형</span>
+    </button>
     <button class="tab" data-tab="brush">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 3.5l6 6-8.2 8.2a4 4 0 0 1-2.6 1.2l-4.2.4.4-4.2a4 4 0 0 1 1.2-2.6z"/><path d="M12.5 5.5l6 6"/></svg>
       <span>터치</span>
@@ -173,6 +195,7 @@
 
 <script src="./js/filters.js"></script>
 <script src="./js/pixel.js"></script>
+<script src="./js/shape.js"></script>
 <script src="./js/brush.js"></script>
 <script src="./js/editor.js"></script>
 <script src="./js/app.js"></script>

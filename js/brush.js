@@ -10,6 +10,7 @@
     { id: 'brighten', name: '밝게', tip: '다크서클·팔자주름·목 등 어두운 부분을 밝혀요.' },
     { id: 'push', name: '밀기', tip: '턱선·볼·코를 드래그 방향으로 밀어 라인을 다듬어요.' },
     { id: 'shrink', name: '축소', tip: '볼이나 턱처럼 부피를 줄이고 싶은 곳을 문질러요.' },
+    { id: 'enlarge', name: '확대', tip: '눈·입술처럼 키우고 싶은 곳을 문질러 그 부분만 크게 만들어요.' },
     { id: 'mosaic', name: '모자이크', tip: '가리고 싶은 부분(얼굴·명찰 등)을 문질러 가려요.' },
     { id: 'erase', name: '지우개', tip: '문지른 부분만 원본 사진으로 되돌려요.' }
   ];
@@ -93,7 +94,7 @@
     var last = null;
     var samp = [0, 0, 0];
 
-    if (tool === 'push' || tool === 'shrink') {
+    if (tool === 'push' || tool === 'shrink' || tool === 'enlarge') {
       var snap = PE.newCanvas(W, H);
       PE.ctx(snap).drawImage(canvas, 0, 0);
       snapCtx = PE.ctx(snap, true);
@@ -106,6 +107,7 @@
       if (tool === 'smooth') pad = Math.min(26, Math.max(3, R * 0.32));
       else if (tool === 'push') pad = Math.ceil(Math.sqrt(dx * dx + dy * dy) * 2 + 3);
       else if (tool === 'shrink') pad = Math.ceil(R * 0.45 + 3);
+      else if (tool === 'enlarge') pad = Math.ceil(R * 0.45 + 3);
 
       var x0 = Math.max(0, Math.floor(cx - R - pad));
       var y0 = Math.max(0, Math.floor(cy - R - pad));
@@ -206,6 +208,30 @@
             bilinear(srcS, w, h, sx2, sy2, samp);
             var i4 = (y4 * w + x4) * 4;
             d[i4] = samp[0]; d[i4 + 1] = samp[1]; d[i4 + 2] = samp[2];
+          }
+        }
+        ctx.putImageData(img, x0, y0);
+        return;
+      }
+
+      if (tool === 'enlarge') {
+        var srcE = snapCtx.getImageData(x0, y0, w, h).data;
+        var ek = strength * 0.55;
+        for (var y7 = 0; y7 < h; y7++) {
+          var py7 = y0 + y7 + 0.5;
+          for (var x7 = 0; x7 < w; x7++) {
+            var px7 = x0 + x7 + 0.5;
+            var rx7 = px7 - cx, ry7 = py7 - cy;
+            var dist7 = Math.sqrt(rx7 * rx7 + ry7 * ry7);
+            if (dist7 > R) continue;
+            var m7 = smoothstep(1 - dist7 / R);
+            if (m7 <= 0.002) continue;
+            var ec = 1 - ek * m7;
+            var sx3 = cx + rx7 * ec - x0;
+            var sy3 = cy + ry7 * ec - y0;
+            bilinear(srcE, w, h, sx3, sy3, samp);
+            var i7 = (y7 * w + x7) * 4;
+            d[i7] = samp[0]; d[i7 + 1] = samp[1]; d[i7 + 2] = samp[2];
           }
         }
         ctx.putImageData(img, x0, y0);

@@ -1,5 +1,5 @@
 /* FILMROOM service worker — offline-first app shell */
-var CACHE = 'filmroom-v1';
+var CACHE = 'filmroom-v2';
 var ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ var ASSETS = [
   './manifest.json',
   './js/filters.js',
   './js/pixel.js',
+  './js/shape.js',
   './js/brush.js',
   './js/editor.js',
   './js/app.js',
@@ -38,6 +39,10 @@ self.addEventListener('fetch', function (event) {
   if (req.method !== 'GET') return;
   var url;
   try { url = new URL(req.url); } catch (e) { return; }
+
+  /* Cross-origin requests (MediaPipe ES module / wasm / model CDN) are left
+   * entirely to the network: the Cache API refuses opaque or redirected
+   * cross-origin responses and would otherwise raise cache errors. */
   if (url.origin !== self.location.origin) return;
 
   if (req.mode === 'navigate') {
@@ -61,9 +66,14 @@ self.addEventListener('fetch', function (event) {
       return fetch(req).then(function (res) {
         if (res && res.status === 200 && res.type === 'basic') {
           var copy = res.clone();
-          caches.open(CACHE).then(function (c) { c.put(req, copy); });
+          caches.open(CACHE).then(function (c) { c.put(req, copy); }).catch(function () { });
         }
         return res;
+      }).catch(function (err) {
+        return caches.match(req).then(function (fallback) {
+          if (fallback) return fallback;
+          throw err;
+        });
       });
     })
   );

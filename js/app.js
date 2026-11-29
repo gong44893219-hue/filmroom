@@ -24,6 +24,11 @@
     filterId: 'none',
     filterStrength: 100,
     strokes: [],
+    shape: PE.Shape.defaultValues(),
+    face: null,
+    faceState: 'idle',
+    faceMsg: '',
+    eraseBase: null,
     history: [],
     hIndex: -1,
     tab: 'filter',
@@ -103,6 +108,11 @@
         S.filterId = 'none';
         S.filterStrength = 100;
         S.strokes = [];
+        S.shape = PE.Shape.defaultValues();
+        S.face = null;
+        S.faceState = 'idle';
+        S.faceMsg = '';
+        S.eraseBase = null;
         S.history = [];
         S.hIndex = -1;
         S.cropMode = false;
@@ -111,6 +121,7 @@
         S.thumbCache = {};
         S.thumbsDirty = true;
         S.fileName = (file.name || 'photo').replace(/\.[^.]+$/, '');
+        setShapePanel('idle');
         rebuildPreview();
         showEditor();
         buildFilterThumbs();
@@ -143,12 +154,27 @@
   /* ---------------- base + render ---------------- */
   function activeBase() { return (S.draft && S.draft.base) ? S.draft.base : S.base; }
 
-  function rebuildPreview() {
-    var r = PE.Editor.buildBase(S.full, S.geom, PE.Editor.PREVIEW_MAX, S.strokes, true);
+  var shapeFastBase = false;
+
+  function rebuildPreview(opt) {
+    var maxLong = (opt && opt.maxLong) || PE.Editor.PREVIEW_MAX;
+    var r = PE.Editor.buildBase(S.full, S.geom, maxLong, S.strokes, true,
+      { face: S.face, values: S.shape });
     S.base = r.base;
     S.ref = r.ref;
+    S.eraseBase = r.erase;
     S.radiusScale = r.radiusScale;
     S.thumbsDirty = true;
+    shapeFastBase = maxLong < PE.Editor.PREVIEW_MAX;
+  }
+
+  /* slider dragging uses a smaller preview; restore full quality before any
+   * other editing step or save. */
+  function ensureFullPreview() {
+    if (!shapeFastBase) return;
+    rebuildPreview();
+    drawCursor();
+    render({ fast: false });
   }
 
   function fitRect(iw, ih, cw, ch, pad) {
@@ -255,6 +281,7 @@
       filterId: S.filterId,
       filterStrength: S.filterStrength,
       geom: cloneGeom(S.geom),
+      shape: clone(S.shape),
       strokes: S.strokes.map(function (s) {
         return { tool: s.tool, size: s.size, strength: s.strength, points: s.points.map(function (p) { return [p[0], p[1]]; }) };
       })
@@ -281,6 +308,8 @@
     S.filterId = sn.filterId;
     S.filterStrength = sn.filterStrength;
     S.geom = cloneGeom(sn.geom);
+    S.shape = clone(sn.shape || PE.Shape.defaultValues());
+    syncShapeUI();
     S.strokes = sn.strokes.map(function (s) {
       return { tool: s.tool, size: s.size, strength: s.strength, points: s.points.map(function (p) { return [p[0], p[1]]; }) };
     });
@@ -472,6 +501,7 @@
     brighten: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.1 5.1l1.4 1.4M17.5 17.5l1.4 1.4M18.9 5.1l-1.4 1.4M6.5 17.5l-1.4 1.4"/>',
     push: '<path d="M12 20V5"/><path d="M6 11l6-6 6 6"/>',
     shrink: '<path d="M9 3v6H3"/><path d="M15 3v6h6"/><path d="M9 21v-6H3"/><path d="M15 21v-6h6"/>',
+    enlarge: '<circle cx="10.5" cy="10.5" r="6.2"/><path d="M10.5 7.8v5.4M7.8 10.5h5.4"/><path d="M15.2 15.2L20.5 20.5"/>',
     mosaic: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/>',
     erase: '<path d="M12 20H4.5l7.8-7.8a3 3 0 0 1 4.2 0l1.5 1.5a3 3 0 0 1 0 4.2L14 20z"/><path d="M9.5 20H20"/>'
   };
@@ -490,6 +520,118 @@
         $('brush-tip').textContent = t.tip;
       });
       box.appendChild(b);
+    });
+  }
+
+  /* ---------------- shape (auto face) UI ---------------- */
+  var shapeEls = {};
+
+  function buildShapeUI() {
+    var box = $('shape-sliders');
+    box.innerHTML = '';
+    shapeEls = {};
+    PE.Shape.SLIDERS.forEach(function (d) {
+      var row = document.createElement('div');
+      row.className = 'slider-row';
+      var lab = document.createElement('span');
+      lab.className = 'sl-label';
+      lab.textContent = d.label;
+      var inp = document.createElement('input');
+      inp.type = 'range';
+      inp.min = 0; inp.max = 100; inp.step = 1;
+      inp.value = S.shape[d.key] || 0;
+      inp.setAttribute('aria-label', d.label);
+      var val = document.createElement('span');
+      val.className = 'sl-val';
+      val.textContent = String(S.shape[d.key] || 0);
+
+      inp.addEventListener('input', function () {
+        S.shape[d.key] = +inp.value;
+        val.textContent = String(S.shape[d.key]);
+        queueShapeRender();
+      });
+      inp.addEventListener('change', function () {
+        val.textContent = String(S.shape[d.key]);
+        pushHistory();
+        refreshAfterShape(false);
+      });
+      row.appendChild(lab); row.appendChild(inp); row.appendChild(val);
+      box.appendChild(row);
+      shapeEls[d.key] = { inp: inp, val: val };
+    });
+  }
+
+  function syncShapeUI() {
+    PE.Shape.SLIDERS.forEach(function (d) {
+      var e = shapeEls[d.key];
+      if (!e) return;
+      e.inp.value = S.shape[d.key] || 0;
+      e.val.textContent = String(S.shape[d.key] || 0);
+    });
+  }
+
+  var shapeQueued = false;
+  function queueShapeRender() {
+    if (shapeQueued) return;
+    shapeQueued = true;
+    requestAnimationFrame(function () {
+      shapeQueued = false;
+      refreshAfterShape(true);
+    });
+  }
+
+  function refreshAfterShape(fast) {
+    if (!S.ready) return;
+    rebuildPreview(fast ? { maxLong: 1000 } : null);
+    drawCursor();
+    if (fast) scheduleRender(true);
+    else render({ fast: false });
+  }
+
+  function setShapePanel(mode, msg) {
+    if (msg) S.faceMsg = msg;
+    $('shape-status').classList.toggle('hidden', mode !== 'loading');
+    $('shape-sliders').classList.toggle('hidden', mode !== 'ready');
+    $('shape-error').classList.toggle('hidden', mode !== 'noface' && mode !== 'error');
+    $('shape-foot').classList.toggle('hidden', mode !== 'ready');
+    if (S.faceMsg) $('shape-error-text').textContent = S.faceMsg;
+  }
+
+  function ensureFace(force) {
+    if (!S.ready) return Promise.resolve(false);
+    if (!force) {
+      if (S.faceState === 'ready') return Promise.resolve(true);
+      if (S.faceState === 'noface' || S.faceState === 'error') { setShapePanel(S.faceState); return Promise.resolve(false); }
+      if (S.faceState === 'loading') return Promise.resolve(false);
+    }
+    var myFull = S.full;
+    S.faceState = 'loading';
+    setShapePanel('loading');
+    $('shape-status-text').textContent = '얼굴 인식 엔진을 불러오는 중이에요…';
+    return PE.Shape.load().then(function () {
+      if (S.full !== myFull) return false;
+      $('shape-status-text').textContent = '얼굴을 찾는 중이에요…';
+      return nextFrame().then(function () { return PE.Shape.detect(myFull); });
+    }).then(function (pts) {
+      if (S.full !== myFull || S.faceState !== 'loading') return false;
+      if (!pts) {
+        S.face = null;
+        S.faceState = 'noface';
+        setShapePanel('noface', '얼굴을 찾지 못했어요. 수동 터치 보정을 이용해 주세요.');
+        return false;
+      }
+      S.face = pts;
+      S.faceState = 'ready';
+      setShapePanel('ready');
+      if (PE.Shape.isActive(S.shape)) refreshAfterShape(false);
+      return true;
+    }).catch(function (err) {
+      if (window.console) console.warn('face detect failed', err);
+      if (S.full !== myFull) return false;
+      S.face = null;
+      S.faceState = 'error';
+      setShapePanel('error', '얼굴 인식 엔진을 불러오지 못했어요. 인터넷에 연결한 뒤 다시 시도하거나, 수동 터치 보정을 이용해 주세요.');
+      return false;
     });
   }
 
@@ -568,7 +710,8 @@
 
   function rebuildDraftBase() {
     var show = { rot: S.draft.geom.rot, flipH: S.draft.geom.flipH, crop: { x: 0, y: 0, w: 1, h: 1 } };
-    var r = PE.Editor.buildBase(S.full, show, PE.Editor.PREVIEW_MAX, S.strokes, false);
+    var r = PE.Editor.buildBase(S.full, show, PE.Editor.PREVIEW_MAX, S.strokes, false,
+      { face: S.face, values: S.shape });
     S.draft.base = r.base;
     S.draft.ref = r.ref;
     S.draft.show = show;
@@ -707,6 +850,7 @@
   function onDrawDown(e) {
     if (!S.ready || S.cropMode || S.tab !== 'brush' || S.compare || S.drawing) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    ensureFullPreview();
     var first = pointFromEvent(e);
     if (first.u < -0.03 || first.u > 1.03 || first.v < -0.03 || first.v > 1.03) return;
     e.preventDefault();
@@ -721,7 +865,7 @@
       points: []
     };
     S.strokes.push(S.stroke);
-    S.runner = PE.Brush.createRunner(base, S.ref, {
+    S.runner = PE.Brush.createRunner(base, S.eraseBase || S.ref, {
       tool: S.tool,
       radius: brushRadiusPx(),
       strength: S.brushStrength / 100
@@ -780,18 +924,21 @@
   function onTabClick(tab) {
     if (!S.ready) return;
     if (S.drawing) return;
+    ensureFullPreview();
     if (tab === 'crop') {
       if (!S.cropMode) enterCrop();
       else setTabVisual('crop');
       return;
     }
     if (S.cropMode) exitCrop(false);
-    if (S.tab === tab) return;
-    setTabVisual(tab);
+    if (S.tab !== tab) setTabVisual(tab);
+    if (tab === 'shape') ensureFace(false);
+    requestAnimationFrame(function () { if (S.ready && !S.cropMode) render(); });
   }
 
   function syncAll() {
     syncAdjustUI();
+    syncShapeUI();
     var p = PE.getPreset(S.filterId);
     var nameEl = $('filter-name');
     if (p) { nameEl.textContent = p.name + (S.filterStrength < 100 ? ' · ' + S.filterStrength + '%' : ''); nameEl.classList.remove('hidden'); }
@@ -824,6 +971,7 @@
   function prepareSave() {
     if (!S.ready) return Promise.resolve(false);
     if (S.cropMode) { toast('자르기를 적용한 뒤 저장할 수 있어요'); return Promise.resolve(false); }
+    if (shapeFastBase) { rebuildPreview(); drawCursor(); }
     busy(true, '고화질 저장 준비 중…');
     return nextFrame().then(function () {
       var canvas = PE.Editor.renderExport(S);
@@ -912,6 +1060,19 @@
     cmp.addEventListener('pointerleave', cmpEnd);
 
     $('btn-auto').addEventListener('click', autoEnhance);
+    $('btn-shape-reset').addEventListener('click', function () {
+      if (!S.ready) return;
+      S.shape = PE.Shape.defaultValues();
+      syncShapeUI();
+      pushHistory();
+      refreshAfterShape(false);
+      toast('성형을 초기화했어요');
+    });
+    $('btn-shape-retry').addEventListener('click', function () {
+      if (!S.ready) return;
+      ensureFace(true);
+    });
+    $('btn-shape-to-brush').addEventListener('click', function () { onTabClick('brush'); });
     $('btn-reset-adjust').addEventListener('click', function () {
       if (!S.ready) return;
       S.adj = PE.defaultAdj();
@@ -1035,6 +1196,9 @@
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
     if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
+    if (window.ResizeObserver) {
+      try { new ResizeObserver(onResize).observe(stage); } catch (e) { }
+    }
   }
 
   function askOpen() {
@@ -1060,6 +1224,8 @@
     buildFilterThumbs();
     renderPresetList();
     buildAdjustUI();
+    buildShapeUI();
+    setShapePanel('idle');
     buildBrushUI();
     buildCropUI();
     bindEvents();
@@ -1087,12 +1253,36 @@
     applyCrop: function () { exitCrop(true); },
     cancelCrop: function () { exitCrop(false); },
     rotate: function () { $('btn-rotate').click(); },
+    setShape: function (vals) {
+      var keys = PE.Shape.SLIDERS.map(function (d) { return d.key; });
+      keys.forEach(function (k) { if (vals && typeof vals[k] === 'number') S.shape[k] = vals[k]; });
+      syncShapeUI();
+      pushHistory();
+      refreshAfterShape(false);
+    },
+    shapeStatus: function () {
+      return { state: S.faceState, points: S.face ? S.face.length : 0, values: clone(S.shape) };
+    },
+    shapeUI: function () {
+      return {
+        slidersVisible: !$('shape-sliders').classList.contains('hidden'),
+        statusVisible: !$('shape-status').classList.contains('hidden'),
+        errorVisible: !$('shape-error').classList.contains('hidden'),
+        errorText: $('shape-error-text').textContent,
+        statusText: $('shape-status-text').textContent,
+        labels: PE.Shape.SLIDERS.map(function (d) { return d.label; })
+      };
+    },
+    readyFace: function () { return ensureFace(true); },
+    detectCanvas: function (c) { return PE.Shape.detect(c); },
+    previewBase: function () { return S.base; },
+    exportCanvas: function () { return PE.Editor.renderExport(S); },
     stroke: function (tool, points, sizePct, strength) {
       if (!S.ready || !S.base) return null;
       var base = S.base;
       var stroke = { tool: tool, size: (sizePct || 24) / 200, strength: (strength || 55) / 100, points: [] };
       S.strokes.push(stroke);
-      var runner = PE.Brush.createRunner(base, S.ref, {
+      var runner = PE.Brush.createRunner(base, S.eraseBase || S.ref, {
         tool: tool, radius: Math.max(2, (sizePct || 24) / 200 * S.radiusScale), strength: (strength || 55) / 100
       });
       for (var i = 0; i < points.length; i++) {

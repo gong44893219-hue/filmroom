@@ -1,4 +1,11 @@
-/* FILMROOM — image model, geometry and export rendering */
+/* FILMROOM — image model, geometry, shaping and export rendering
+ *
+ * Render order (kept in one place so preview and export never diverge):
+ *   1) geometry   rotate → flip → crop → downscale
+ *   2) shaping    auto face warp (PE.Shape) on the geometry canvas
+ *   3) retouch    manual brush strokes replayed on top of the shaped canvas
+ *   4) tone/filter applied by the caller (PE.applyToCanvas / processPixels)
+ */
 (function () {
   'use strict';
   var PE = window.PE = window.PE || {};
@@ -8,11 +15,14 @@
 
   PE.Editor = { PREVIEW_MAX: PREVIEW_MAX, EXPORT_MAX: EXPORT_MAX };
 
+  var tokenSeq = 0;
+
   PE.Editor.makeFullCanvas = function (img, maxLong) {
     var iw = img.width || img.naturalWidth;
     var ih = img.height || img.naturalHeight;
     var s = Math.min(1, maxLong / Math.max(iw, ih));
     var c = PE.newCanvas(Math.round(iw * s), Math.round(ih * s));
+    c.__frToken = ++tokenSeq;
     var ctx = PE.ctx(c);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
@@ -47,8 +57,9 @@
     return (geom.rot & 1) ? { w: full.height, h: full.width } : { w: full.width, h: full.height };
   };
 
-  /* Build a base canvas at some resolution with geometry baked in and strokes replayed. */
-  PE.Editor.buildBase = function (full, geom, maxLong, strokes, wantRef) {
+  /* ---- layer 1: geometry canvas (cached: crop/rotate redraws are costly) ---- */
+  var geoTok = 0;
+  PE.Editor.buildGeometry = function (full, geom, maxLong) {
     var rs = PE.Editor.rotatedSize(full, geom);
     var rot = PE.newCanvas(rs.w, rs.h);
     var rc = PE.ctx(rot);
@@ -76,12 +87,6 @@
     bctx.drawImage(rot, cx, cy, cw, ch, 0, 0, bw, bh);
     rot.width = 0; rot.height = 0;
 
-    var ref = null;
-    if (wantRef) {
-      ref = PE.newCanvas(bw, bh);
-      PE.ctx(ref).drawImage(base, 0, 0);
-    }
-
     var project = function (points, W, H) {
       var out = [];
       for (var i = 0; i < points.length; i++) {
@@ -91,20 +96,71 @@
       return out;
     };
 
-    /* stroke radius = s.size * full.width (px) * (base px per rotated px) */
-    var radiusScale = full.width * (bw / cw);
+    return {
+      canvas: base,
+      width: bw, height: bh,
+      scale: scale,
+      /* stroke radius = s.size * full.width (px) * (base px per rotated px) */
+      radiusScale: full.width * (bw / cw),
+      project: project,
+      cropPx: { w: cw, h: ch, full: rs }
+    };
+  };
 
+  var geoCache = { key: null, layer: null, tok: 0 };
+  function geometryLayer(full, geom, maxLong) {
+    var tok = full.__frToken || 0;
+    var key = maxLong + '|' + tok + '|' + (geom.rot & 3) + '|' + (geom.flipH ? 1 : 0) + '|' +
+      [full.width, full.height, geom.crop.x, geom.crop.y, geom.crop.w, geom.crop.h].map(function (n) {
+        return Math.round(n * 100000) / 100000;
+      }).join(',');
+    if (geoCache.key === key) return geoCache.layer;
+    var layer = PE.Editor.buildGeometry(full, geom, maxLong);
+    geoCache = { key: key, layer: layer, tok: ++geoTok };
+    return layer;
+  }
+
+  /* ---- layers 1-3: geometry → shaping → strokes ---- */
+  /* shape: { face: [[u,v],...] in original-image coords, values: {eyes,jaw,...} } */
+  PE.Editor.buildBase = function (full, geom, maxLong, strokes, wantRef, shape) {
+    var g = geometryLayer(full, geom, maxLong);
+    var source = g.canvas;
+    var shaped = source;
+
+    if (shape && shape.face && shape.face.length >= 468 && PE.Shape &&
+        PE.Shape.isActive(shape.values)) {
+      var pts = g.project(shape.face, g.width, g.height);
+      try {
+        shaped = PE.Shape.warp(source, pts, shape.values);
+      } catch (e) {
+        if (window.console) console.warn('shape warp failed', e);
+        shaped = source;
+      }
+    }
+
+    var base = PE.newCanvas(g.width, g.height);
+    PE.ctx(base).drawImage(shaped, 0, 0);
+
+    var erase = null;
     if (strokes && strokes.length) {
-      var saved = strokes;
-      PE.Brush.replay(base, ref, saved, project, radiusScale);
+      erase = PE.newCanvas(g.width, g.height);
+      PE.ctx(erase).drawImage(shaped, 0, 0);
+      PE.Brush.replay(base, erase, strokes, g.project, g.radiusScale);
+    }
+
+    var ref = null;
+    if (wantRef) {
+      ref = PE.newCanvas(g.width, g.height);
+      PE.ctx(ref).drawImage(source, 0, 0);
     }
 
     return {
-      base: base, ref: ref, scale: scale,
-      width: bw, height: bh,
-      radiusScale: radiusScale,
-      project: project,
-      cropPx: { w: cw, h: ch, full: rs }
+      base: base, ref: ref, erase: erase,
+      scale: g.scale,
+      width: g.width, height: g.height,
+      radiusScale: g.radiusScale,
+      project: g.project,
+      cropPx: g.cropPx
     };
   };
 
@@ -116,9 +172,10 @@
     return PE.Editor.toOriginal(geom, rx, ry);
   };
 
-  /* Full-quality render for saving */
+  /* Full-quality render for saving (same order as preview, at 2560px) */
   PE.Editor.renderExport = function (state) {
-    var r = PE.Editor.buildBase(state.full, state.geom, EXPORT_MAX, state.strokes, true);
+    var r = PE.Editor.buildBase(state.full, state.geom, EXPORT_MAX, state.strokes, true,
+      { face: state.face, values: state.shape });
     var pipeline = PE.buildPipeline(state.adj, PE.getPreset(state.filterId), state.filterStrength);
     PE.applyToCanvas(r.base, pipeline, null);
     return r.base;
